@@ -10,7 +10,8 @@ import { loadDressing } from './dressing.js';
 
 const R = 107;
 // The NPC brain runs on this PC during development. A shared copy has none, and uses hand-written lines.
-const BRAIN = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? 'http://127.0.0.1:8790' : null;
+// Add ?offline to the address to try the hand-written conversations locally.
+const BRAIN = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && !/offline/.test(location.search) ? 'http://127.0.0.1:8790' : null;
 const ASSET = (id) => (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? `/assets/${id}/latest/result.glb` : `assets/${id}.gltf.json`);
 const WORLD = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? '/world/' : 'world/';
 const INK = new THREE.Color('#22303a');
@@ -70,24 +71,58 @@ const localEN = (d) => [Math.atan2(d.dot(HOME_E), d.dot(HOME)) * R, Math.atan2(d
 
 // The dressing plan (world/dressing): where everything goes, and why. Buildings get level plots
 // before the ground is built; lanes are painted into the ground.
+const _t0 = performance.now();
 const plan = await loadDressing(land, R, land.areas.map((a) => a.id), WORLD + 'dressing/');
 for (const p of plan.plots) land.addPlot(p.dir, p.radius);
+(window._wguT ??= []).push('plan ' + Math.round(performance.now() - _t0) + ' ms');
 const LANE_COLOUR = { road: '#b9a98a', street: '#b8ad92', lane: '#cbbf98', track: '#c2b38c', railway: '#8e8a80', boardwalk: '#a88462', walkway: '#a88462', path: '#cbbf98', stairs: '#a3a79e', bridge: '#9c8a6a', ditch: '#7c93a8', channel: '#7c93a8', brook: '#7c93a8', leat: '#7c93a8', drain: '#6e746f', gutter: '#6e746f', row: '#9fb47e', wall: '#a3a79e', hedge: '#5e8c5a', ferry: '#7c93a8', stakes: '#a88462', markers: '#a3a79e' };
 const laneDist = (d) => (plan.laneAt(d, 1) ? 0 : 1e9); // kept for older callers
 
-const planetGeo = new THREE.SphereGeometry(R, 440, 300);
+const _t1 = performance.now();
+const planetGeo = new THREE.SphereGeometry(R, 380, 260);
+// Building the ground takes a few seconds, so the result is kept in this browser (IndexedDB),
+// keyed by the terrain and plan it came from. A changed map or plan builds it afresh.
 {
-  const pos = planetGeo.attributes.position, col = new Float32Array(pos.count * 3), v = new THREE.Vector3(), c = new THREE.Color(), lane = new THREE.Color('#cbbf98');
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).normalize();
-    const ln = plan.laneAt(v);
-    if (ln) c.set(LANE_COLOUR[ln.kind] ?? '#cbbf98'); else land.colourAt(v, c);
-    col.set([c.r, c.g, c.b], i * 3);
-    v.multiplyScalar(groundR(v)); pos.setXYZ(i, v.x, v.y, v.z);
+  const pos = planetGeo.attributes.position;
+  const key = 'ground-v1-' + hashText(JSON.stringify(T) + JSON.stringify(plan.plots.map((p) => [p.dir.toArray(), p.radius])) + Object.keys(plan.lanes).length + pos.count);
+  const cached = await groundCache('get', key);
+  if (cached && cached.pos.length === pos.array.length) {
+    pos.array.set(cached.pos);
+    planetGeo.setAttribute('color', new THREE.BufferAttribute(cached.col, 3));
+  } else {
+    const col = new Float32Array(pos.count * 3), v = new THREE.Vector3(), c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).normalize();
+      const h = land.sample(v, c);
+      const ln = plan.laneAt(v);
+      if (ln) c.set(LANE_COLOUR[ln.kind] ?? '#cbbf98');
+      col.set([c.r, c.g, c.b], i * 3);
+      v.multiplyScalar(R + h); pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    planetGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    groundCache('put', key, { pos: new Float32Array(pos.array), col });
   }
-  planetGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  pos.needsUpdate = true;
   planetGeo.computeVertexNormals();
 }
+function hashText(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+function groundCache(op, key, value) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('words-go-up', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('ground');
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        try {
+          const db = req.result, tx = db.transaction('ground', op === 'get' ? 'readonly' : 'readwrite'), st = tx.objectStore('ground');
+          if (op === 'get') { const g = st.get(key); g.onsuccess = () => resolve(g.result ?? null); g.onerror = () => resolve(null); }
+          else { st.clear(); st.put(value, key); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(null); }
+        } catch { resolve(null); }
+      };
+    } catch { resolve(null); }
+  });
+}
+(window._wguT ??= []).push('ground ' + Math.round(performance.now() - _t1) + ' ms');
 const planet = new THREE.Mesh(planetGeo, toon('#ffffff', { vertexColors: true }));
 // The ground gets no outline: an outline around the whole planet would cover the view.
 planet.material.userData.outlineParameters = { visible: false };
@@ -264,6 +299,7 @@ function placeDrop(r, around, high) {
   r.dir = around.clone().addScaledVector(_side, e / R).addScaledVector(_fwd, n / R).normalize();
   r.alt = high ? 8 + Math.random() * 6 : Math.random() * 14;
   r.v = 9 + Math.random() * 4;
+  r.ground = groundR(r.dir);
 }
 function updateRain(dt) {
   // Drizzle lives over the Mere, Reedbank and the Filter Beds, as the story's weather says.
@@ -286,7 +322,7 @@ function updateRain(dt) {
     r.alt -= r.v * dt;
     const far = r.dir.angleTo(player.up) * R > RAIN_SPAN * 1.2;
     if (r.alt < 0 || far) placeDrop(r, player.up, !far);
-    const base = groundR(r.dir) + r.alt;
+    const base = r.ground + r.alt;
     const x = r.dir.x * base, y = r.dir.y * base, z = r.dir.z * base;
     a.set([x, y, z, x - r.dir.x * 0.45, y - r.dir.y * 0.45, z - r.dir.z * 0.45], i * 6);
   }
@@ -382,6 +418,7 @@ async function build() {
     player.fwd.copy(home.fwd).projectOnPlane(player.up).normalize();
   }
   document.getElementById('loading').remove();
+  (window._wguT ??= []).push('ready in ' + Math.round(performance.now()) + ' ms');
 }
 
 // Lowest ground within `foot` metres of the base, sampled in a ring, then sink a little.
@@ -714,17 +751,45 @@ async function talkTurn(n, choice) {
 
 // Hand-written conversations (world/offline.json) for when the brain can't be reached.
 const OFFLINE = await fetch(WORLD + 'offline.json').then((r) => r.json()).catch(() => ({}));
+// Offline people: greetings by how well they know Ouli, a few questions with follow-ups,
+// a goodbye, a refusal with its way round, and the keeper's single ending line.
+// How well someone knows her, remembered in this browser only.
+const offlineBond = {};
+try { Object.assign(offlineBond, JSON.parse(localStorage.getItem('wgu-bond') ?? '{}')); } catch {}
 function offlineTurn(n, choice) {
   const o = OFFLINE[n.id];
   if (!o) { say(n, 'Hm.', n.name); talking = null; hush(n, 2500); return; }
-  const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  if (!choice) { say(n, pick(o.greet), n.name); showChoices(n, [...Object.keys(o.answers), 'I should go.']); if (n.face) n.face.mood = 'warm'; return; }
-  if (choice === 'I should go.' || !o.answers[choice]) { say(n, pick(o.close), n.name); talking = null; hush(n, 3000); return; }
-  say(n, o.answers[choice], n.name);
+  const pick = (a) => (Array.isArray(a) && a.length ? a[Math.floor(Math.random() * a.length)] : a ?? '…');
+  const START = { hesk: 5, umla: 5, oskel: 5, ebbet: 5, pobb: 5, tiv: 5, keeper: 0 }; // fond at the start; strangers 0; most people know her
+  const bond = offlineBond[n.id] ?? (o.starts_at === 'fond' ? 5 : o.starts_at === 'stranger' ? 0 : START[n.id] ?? 1);
+  const level = bond >= 4 ? 'fond' : bond >= 1 ? 'familiar' : 'stranger';
+  const done = (line, ms = 3000) => { say(n, line, n.name); talking = null; hush(n, ms); };
+  if (!choice) {
+
+    const g = Array.isArray(o.greet) ? o.greet : (o.greet?.[level] ?? o.greet?.familiar ?? o.greet?.stranger);
+    say(n, pick(g), n.name);
+    if (n.face) n.face.mood = level === 'stranger' ? 'neutral' : 'warm';
+    n.asked = new Set(); n.follow = null;
+    showChoices(n, o.ending ? ['Hello.'] : [...Object.keys(o.answers ?? {}), 'I should go.']);
+    return;
+  }
+  if (choice === 'I should go.') {
+    offlineBond[n.id] = bond + 1;
+    try { localStorage.setItem('wgu-bond', JSON.stringify(offlineBond)); } catch {}
+    done(pick(o.close));
+    return;
+  }
+  if (o.ending) { done(o.ending, 5000); return; } // the keeper: a greeting, then only this
+  const follow = n.follow && n.follow.q === choice ? n.follow : null;
+  const answer = follow ? follow.a : o.answers?.[choice];
+  if (!answer) { done(pick(o.close)); return; }
+  say(n, answer, n.name);
   if (n.face) n.face.mood = 'happy';
-  n.asked = new Set([...(n.asked ?? []), choice]);
-  const left = Object.keys(o.answers).filter((q) => !n.asked.has(q));
-  showChoices(n, [...left, 'I should go.']);
+  n.asked.add(choice);
+  const f = !follow && o.follow?.[choice];
+  n.follow = f ? { q: f.q ?? f.question ?? Object.keys(f)[0], a: f.a ?? f.answer ?? Object.values(f)[0] } : null;
+  const left = Object.keys(o.answers ?? {}).filter((q) => !n.asked.has(q));
+  showChoices(n, [...(n.follow ? [n.follow.q] : []), ...left, 'I should go.']);
 }
 
 const ANIMAL_TEXT = { purr: 'purr…', bleat: 'mehh!', short_maa: 'maa.', mew: 'mew?', chirp: 'prrp?' };
@@ -737,7 +802,13 @@ async function interact() {
       await ensureSession();
       const r = await api('/api/animal', { animal: n.id, action: 'approach' });
       say(n, `${ANIMAL_TEXT[r.sound] ?? r.sound ?? '…'}  ${r.bubble ? `[${r.bubble}]` : ''}`.trim());
-    } catch { say(n, 'mehh!'); }
+    } catch {
+      // Offline: the animal's own sound and picture bubble for how well it knows her.
+      const a = OFFLINE.animals?.[n.id];
+      n.seen = (n.seen ?? 0) + 1;
+      const lv = a ? (n.seen > 3 ? a.friendly : n.seen > 1 ? a.curious : a.wary) : null;
+      say(n, lv ? `${ANIMAL_TEXT[lv.sound] ?? lv.sound.replace(/_/g, ' ')}  [${lv.bubble}]` : 'mehh!');
+    }
     hush(n, 2500);
     return;
   }
@@ -781,6 +852,6 @@ function frame() {
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 // Debug hook for testing from the console.
-window.wgu = { player, surface, R, interact, npcs, placed, plan, stakes };
+window.wgu = { player, surface, R, interact, npcs, placed, plan, stakes, land };
 
 build().then(frame).catch((e) => { document.getElementById('loading').textContent = 'Could not load: ' + e.message; console.error(e); });

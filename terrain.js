@@ -17,7 +17,13 @@ export function makeTerrain(T) {
     reach: 2 * R * Math.sqrt(a.share), // metres: radius of a disc with the area's share of the surface
   }));
   const river = (T.river?.points ?? []).map(([la, lo]) => dirOf(la, lo));
-  const plots = []; // { dir, radius, h }
+  const plots = []; // { dir, radius, h, cos }
+  // For each river stretch, the cosine of (its length + a margin): a cheap "far away" test.
+  const riverCos = river.slice(0, -1).map((a, i) => Math.cos(a.angleTo(river[i + 1]) + 20 / R));
+  // Heights are asked for the same places again and again (ground mesh, props, camera), so cache them
+  // on a 25 cm grid.
+  const cache = new Map();
+  const keyOf = (d) => `${Math.round(d.x * R * 4)},${Math.round(d.y * R * 4)},${Math.round(d.z * R * 4)}`;
 
   // Smooth bumpy noise on the sphere (no textures, deterministic).
   function noise(d) {
@@ -56,6 +62,7 @@ export function makeTerrain(T) {
     let best = 1e9;
     for (let i = 0; i < river.length - 1; i++) {
       const a = river[i], b = river[i + 1];
+      if (d.dot(a) < riverCos[i] && d.dot(b) < riverCos[i]) continue; // far from this stretch
       // Distance from d to the great-circle segment a-b, in metres.
       const n = new THREE.Vector3().crossVectors(a, b).normalize();
       const off = Math.asin(THREE.MathUtils.clamp(d.dot(n), -1, 1));
@@ -91,11 +98,17 @@ export function makeTerrain(T) {
   }
 
   function heightAt(d) {
+    const k = keyOf(d);
+    const hit = cache.get(k);
+    if (hit !== undefined) return hit;
     let { h } = base(d);
     for (const p of plots) {
+      if (d.dot(p.dir) < p.cos) continue; // well outside this plot
       const dist = p.dir.angleTo(d) * R;
       if (dist < p.radius + 3) h = THREE.MathUtils.lerp(p.h, h, THREE.MathUtils.smoothstep(dist, p.radius, p.radius + 3));
     }
+    if (cache.size > 600000) cache.clear();
+    cache.set(k, h);
     return h;
   }
 
@@ -116,9 +129,26 @@ export function makeTerrain(T) {
     return out;
   }
 
+  // Height and colour together, from one blend (the ground mesh needs both for every point).
+  function sample(d, out) {
+    const b = base(d);
+    let h = b.h;
+    for (const p of plots) {
+      if (d.dot(p.dir) < p.cos) continue;
+      const dist = p.dir.angleTo(d) * R;
+      if (dist < p.radius + 3) h = THREE.MathUtils.lerp(p.h, h, THREE.MathUtils.smoothstep(dist, p.radius, p.radius + 3));
+    }
+    out.setRGB(0, 0, 0);
+    areas.forEach((a, i) => { c1.set(a.colour ?? '#9fb48e'); out.r += c1.r * b.ws[i] / b.sum; out.g += c1.g * b.ws[i] / b.sum; out.b += c1.b * b.ws[i] / b.sum; });
+    if (b.h < 0.4) out.lerp(c2.set('#8a8b6e'), 0.5);
+    if (b.river > 0) out.lerp(c2.set('#7c93a8'), Math.min(1, b.river * 1.6));
+    cache.set(keyOf(d), h);
+    return h;
+  }
+
   // Level a plot for a building: the ground inside `radius` takes the height at its centre.
   // A plot never sits below the Mere: houses on the shore stand on made-up ground or stilts above the water line.
-  function addPlot(dir, radius) { plots.push({ dir: dir.clone(), radius, h: Math.max(base(dir).h, 0.45) }); }
+  function addPlot(dir, radius) { plots.push({ dir: dir.clone(), radius, h: Math.max(base(dir).h, 0.45), cos: Math.cos((radius + 3.5) / R) }); cache.clear(); }
 
-  return { R, areas, river, dirOf, latOf, lonOf, heightAt, areaAt, colourAt, addPlot, weights };
+  return { R, areas, river, sample, dirOf, latOf, lonOf, heightAt, areaAt, colourAt, addPlot, weights };
 }

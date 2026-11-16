@@ -46,7 +46,9 @@ export async function loadDressing(land, R, areaIds, base = '/world/dressing/') 
   for (const f of files.filter(Boolean)) {
     for (const l of f.lanes ?? []) {
       const pts = l.points.map(([e, n]) => at(l.area ?? f.area, e, n));
-      lanes[l.id] = { ...l, area: f.area, pts, centre: pts[Math.floor(pts.length / 2)], span: Math.max(...pts.map((p) => p.angleTo(pts[0]))) * R };
+      const centre = pts[Math.floor(pts.length / 2)];
+      const span = Math.max(...pts.map((p) => p.angleTo(centre))) * R;
+      lanes[l.id] = { ...l, area: f.area, pts, centre, span, cos: Math.cos((span + 4) / R) };
     }
   }
   const LANE_WIDTH = { road: 2.4, street: 2.2, lane: 1.8, track: 1.8, railway: 1.6, boardwalk: 1.4, walkway: 1.3, path: 1.1, stairs: 1.3, bridge: 1.6, ditch: 0.9, channel: 0.9, brook: 1.0, leat: 1.0, drain: 0.7, gutter: 0.5, row: 1.0, wall: 0.6, hedge: 0.8, ferry: 0.3, stakes: 0.3, markers: 0.3 };
@@ -62,7 +64,7 @@ export async function loadDressing(land, R, areaIds, base = '/world/dressing/') 
   function laneAt(d, extra = 0) {
     let hit = null, best = 1e9;
     for (const l of Object.values(lanes)) {
-      if (l.centre.angleTo(d) * R > l.span + 6) continue;
+      if (d.dot(l.centre) < l.cos) continue; // nowhere near this lane
       const w = (LANE_WIDTH[l.kind] ?? 1.2) / 2 + extra;
       const dist = polyDist(d, l.pts);
       if (dist < w && dist < best) { best = dist; hit = l; }
