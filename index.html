@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Words Go Up</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet">
+<style>
+  :root { --paper: #f3ecdc; --ink: #22303a; --accent: #f2c230; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9cbc8; font-family: 'Patrick Hand', system-ui, sans-serif; color: var(--ink); }
+  canvas { display: block; }
+  #hud { position: fixed; left: 16px; bottom: 16px; font-size: 18px; background: rgba(243,236,220,.85); padding: 8px 12px; border-radius: 10px; border: 2px solid var(--ink); }
+  #title { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font-size: 30px; letter-spacing: 1px; text-shadow: 0 2px 0 rgba(255,255,255,.6); pointer-events: none; }
+  .bubble { position: fixed; max-width: 280px; transform: translate(-50%, -100%); background: var(--paper); border: 2.5px solid var(--ink); border-radius: 14px; padding: 8px 12px; font-size: 20px; line-height: 1.2; pointer-events: none; box-shadow: 3px 4px 0 rgba(34,48,58,.25); }
+  .bubble::after { content: ''; position: absolute; left: 50%; bottom: -12px; border: 7px solid transparent; border-top-color: var(--ink); transform: translateX(-50%); }
+  .bubble .who { font-size: 15px; opacity: .65; display: block; }
+  #choices { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: 92vw; }
+  #choices button { font: inherit; font-size: 19px; background: var(--paper); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 12px; padding: 6px 14px; cursor: pointer; box-shadow: 2px 3px 0 rgba(34,48,58,.25); }
+  #choices button:hover { background: #fff8e4; }
+  #prompt { position: fixed; transform: translate(-50%, -100%); font-size: 18px; background: var(--accent); border: 2px solid var(--ink); border-radius: 8px; padding: 2px 8px; pointer-events: none; }
+  #dev { position: fixed; right: 16px; top: 14px; font-size: 17px; background: rgba(243,236,220,.85); padding: 6px 10px; border-radius: 10px; border: 2px solid var(--ink); display: flex; gap: 8px; align-items: center; }
+  #dev select { font: inherit; font-size: 15px; }
+  #dev #fastTag { display: none; background: #e08a3c; color: #fff; padding: 0 6px; border-radius: 6px; }
+  #dev[data-fast='1'] #fastTag { display: inline; }
+  #info { position: fixed; left: 16px; top: 60px; max-width: 340px; font-size: 17px; line-height: 1.25; background: rgba(243,236,220,.92); padding: 8px 12px; border-radius: 10px; border: 2px solid var(--ink); display: none; }
+  #info b { font-size: 19px; display: block; margin-bottom: 2px; }
+  #info .note { opacity: .75; margin-top: 4px; font-size: 15px; }
+  #info .owner { opacity: .6; margin-top: 3px; font-size: 14px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; background: #b9cbc8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading">loading the world…</div>
+<div id="title">Words Go Up</div>
+<div id="hud">WASD or arrows to walk · Shift to jog · E to talk · drag to look around · scroll to zoom · Space to hop · double-click to reset · F fast travel · G planned stakes (dev)</div>
+<div id="choices"></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
